@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, setSystemTime, test } from "bun:test";
 import { auditLog } from "../src/auth/audit";
 import { forgetIndikoCache } from "../src/auth/indiko";
 import { setMasks } from "../src/auth/masks";
@@ -312,6 +312,25 @@ describe("indiko tokens", () => {
     });
     await call("GET", "/v1/people", "indiko-opaque");
     expect(calls).toBe(1);
+  });
+
+  test("indiko throttling holds a token for seconds, not the negative window", async () => {
+    const start = Date.now();
+    setSystemTime(start);
+    try {
+      globalThis.fetch = mock(async () => {
+        calls++;
+        return calls === 1 ? new Response("", { status: 429 }) : Response.json(reply);
+      }) as unknown as typeof fetch;
+      expect((await call("GET", "/v1/me", "throttled")).status).toBe(401);
+      expect((await call("GET", "/v1/me", "throttled")).status).toBe(401);
+      expect(calls).toBe(1);
+      setSystemTime(start + 2_500);
+      expect((await call("GET", "/v1/me", "throttled")).status).toBe(200);
+      expect(calls).toBe(2);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("a token minted for another audience, or none, is refused", async () => {
