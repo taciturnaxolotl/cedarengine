@@ -7,7 +7,8 @@
  * in every query is a tax paid forever for a decision made once.
  */
 
-import { db } from "../db";
+import { db, foldNames, NAME_FOLDS } from "../db";
+import { fold } from "../lib/fold";
 
 export interface DirectoryRow {
   [key: string]: unknown;
@@ -78,6 +79,7 @@ const FIELDS: [column: string, upstream: string][] = [
 ];
 
 const COLUMNS = FIELDS.map(([c]) => c);
+const WRITTEN = [...COLUMNS, ...NAME_FOLDS.map(([, folded]) => folded)];
 
 const value = (row: DirectoryRow, key: string): string | null => {
   const raw = row[key];
@@ -144,10 +146,10 @@ const TRACKED = [
 export function upsertPeople(rows: DirectoryRow[], at = new Date().toISOString()): UpsertTally {
   const database = db();
   const insert = database.query(
-    `INSERT INTO people (${COLUMNS.join(", ")}, payload, present, first_seen, last_seen)
-     VALUES (${COLUMNS.map(() => "?").join(", ")}, ?, 1, ?, ?)
+    `INSERT INTO people (${WRITTEN.join(", ")}, payload, present, first_seen, last_seen)
+     VALUES (${WRITTEN.map(() => "?").join(", ")}, ?, 1, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
-       ${COLUMNS.slice(1)
+       ${WRITTEN.slice(1)
          .map((c) => `${c} = excluded.${c}`)
          .join(",\n       ")},
        payload = excluded.payload,
@@ -170,7 +172,8 @@ export function upsertPeople(rows: DirectoryRow[], at = new Date().toISOString()
 
       const previous = before.get(id);
       const values = FIELDS.map(([, key]) => value(row, key));
-      insert.run(...values, JSON.stringify(row), at, at);
+      const folds = foldNames((column) => values[COLUMNS.indexOf(column)] ?? null);
+      insert.run(...values, ...folds, JSON.stringify(row), at, at);
 
       if (!previous) {
         tally.added++;
@@ -251,23 +254,24 @@ export interface PeopleQuery {
  * a two-word `q` is read as "first last" — which is how people actually type a
  * name, and the only reason searching "kieran klukas" beats searching "kieran".
  * Words match inside names too, so "peter etten" finds Peter Van Etten.
+ * Accents are ignored on both sides, so "jose" and "josé" both find José.
  */
 export function searchPeople(query: PeopleQuery): Person[] {
   const where: string[] = [];
   if (!query.includeGone) where.push("present = 1");
   const args: (string | number)[] = [];
 
-  const typed = (query.q ?? "").trim().replace(/\s+/g, " ");
+  const typed = fold((query.q ?? "").trim().replace(/\s+/g, " "));
   const words = typed.split(/[\s-]+/).filter(Boolean);
   if (words.length) {
     const each = words.map((_, i) => `${nameWords(namesFor(i, words.length))} LIKE ?`);
-    where.push(`((${each.join(" AND ")}) OR last_name LIKE ?)`);
+    where.push(`((${each.join(" AND ")}) OR last_fold LIKE ?)`);
     args.push(...words.map((word) => `% ${word}%`), `${typed}%`);
   }
 
   const exact: [string, string | undefined][] = [
-    ["first_name", query.first],
-    ["last_name", query.last],
+    ["first_fold", query.first && fold(query.first)],
+    ["last_fold", query.last && fold(query.last)],
     ["dorm_name", query.dorm],
     ["department", query.department],
     ["student_type", query.type],
@@ -315,8 +319,8 @@ export function searchPeople(query: PeopleQuery): Person[] {
     .all(...args, limit, offset);
 }
 
-const GIVEN = ["first_name", "nickname"];
-const FAMILY = ["last_name"];
+const GIVEN = ["first_fold", "nickname_fold"];
+const FAMILY = ["last_fold"];
 
 /** Which names the i-th of n query words may start: first given, last family, between either. */
 function namesFor(i: number, n: number): string[] {
@@ -406,10 +410,10 @@ export function roommates(id: string): Roommates {
 export function findByName(first: string, last: string): Person[] {
   return db()
     .query<Person, [string, string, string]>(
-      `${SELECT} WHERE lower(last_name) = lower(?)
-       AND (lower(first_name) = lower(?) OR lower(nickname) = lower(?))`,
+      `${SELECT} WHERE lower(last_fold) = lower(?)
+       AND (lower(first_fold) = lower(?) OR lower(nickname_fold) = lower(?))`,
     )
-    .all(last, first, first);
+    .all(fold(last), fold(first), fold(first));
 }
 
 export interface PeopleStats {

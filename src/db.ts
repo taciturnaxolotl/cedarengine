@@ -17,6 +17,21 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { config } from "./config";
+import { fold } from "./lib/fold";
+
+/** Name columns searched without accents, and the column holding each folded copy. */
+export const NAME_FOLDS = [
+  ["first_name", "first_fold"],
+  ["last_name", "last_fold"],
+  ["nickname", "nickname_fold"],
+] as const;
+
+/** The folded value for each of NAME_FOLDS, in order. */
+export const foldNames = (read: (source: string) => string | null): (string | null)[] =>
+  NAME_FOLDS.map(([source]) => {
+    const name = read(source);
+    return name && fold(name);
+  });
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS people (
@@ -43,6 +58,10 @@ CREATE TABLE IF NOT EXISTS people (
   student_worker TEXT,
   emp_inactive  TEXT,
   photo_url     TEXT,
+  -- Accent-stripped names (see NAME_FOLDS); SQLite cannot fold Unicode itself.
+  first_fold    TEXT,
+  last_fold     TEXT,
+  nickname_fold TEXT,
   payload       TEXT NOT NULL,
   -- Whether the last complete sweep still found them. Graduating, transferring
   -- and being hired all look the same from here: a row that stops coming back.
@@ -489,6 +508,30 @@ function migrate(database: Database): void {
   if (greyball.includes("student_id")) {
     database.exec("DROP TABLE greyball");
     database.exec(SCHEMA);
+  }
+
+  // Fold columns postdate the table: add and backfill them once.
+  const people = database
+    .query<{ name: string }, []>("PRAGMA table_info(people)")
+    .all()
+    .map((column) => column.name);
+  const missing = NAME_FOLDS.filter(([, folded]) => !people.includes(folded));
+  if (missing.length) {
+    database.transaction(() => {
+      for (const [, folded] of missing) {
+        database.exec(`ALTER TABLE people ADD COLUMN ${folded} TEXT`);
+      }
+      const rows = database
+        .query<Record<string, string | null>, []>(
+          `SELECT id, ${NAME_FOLDS.map(([source]) => source).join(", ")} FROM people`,
+        )
+        .all();
+      const fill = database.query(
+        `UPDATE people SET ${NAME_FOLDS.map(([, folded]) => `${folded} = ?`).join(", ")} WHERE id = ?`,
+      );
+      for (const row of rows)
+        fill.run(...foldNames((source) => row[source] ?? null), row.id ?? null);
+    })();
   }
 
   const columns = database

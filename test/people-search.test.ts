@@ -1,4 +1,8 @@
+import { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { useDatabase } from "../src/db";
 import { searchPeople, upsertPeople } from "../src/store/people";
 
@@ -61,4 +65,41 @@ describe("searching people by name", () => {
     expect(found("rtab")).toEqual(["5"]);
     expect(found("bobby tables")).toEqual(["5"]);
   });
+
+  test("accents are ignored on either side", () => {
+    upsertPeople(
+      [person("6", "José", "Muñoz"), person("7", "Zoë", "Øster"), person("8", "Chloé", "Brontë")],
+      "2026-01-01T00:00:00.000Z",
+    );
+    expect(found("jose")).toEqual(["6"]);
+    expect(found("josé muñoz")).toEqual(["6"]);
+    expect(found("jose munoz")).toEqual(["6"]);
+    expect(found("JOSE")).toEqual(["6"]);
+    expect(found("zoe oster")).toEqual(["7"]);
+    expect(found("bronte")).toEqual(["8"]);
+    expect(searchPeople({ last: "munoz" }).map((p) => p.firstName)).toEqual(["José"]);
+  });
+});
+
+test("a database from before folding finds accented names after it opens", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cedarengine-"));
+  const path = join(dir, "old.db");
+  const old = new Database(path);
+  old.exec(`CREATE TABLE people (id TEXT PRIMARY KEY, username TEXT, first_name TEXT,
+    last_name TEXT, middle_name TEXT, nickname TEXT, city TEXT, state TEXT, country TEXT,
+    department TEXT, title TEXT, office_code TEXT, office_name TEXT, office_room TEXT,
+    office_phone TEXT, dorm_code TEXT, dorm_name TEXT, dorm_room TEXT, student_type TEXT,
+    student_class TEXT, student_worker TEXT, emp_inactive TEXT, photo_url TEXT,
+    payload TEXT NOT NULL, present INTEGER NOT NULL DEFAULT 1, first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL) STRICT`);
+  old.exec(`INSERT INTO people (id, first_name, last_name, payload, first_seen, last_seen)
+    VALUES ('1', 'José', 'Muñoz', '{}', 'x', 'x')`);
+  old.close();
+  try {
+    useDatabase(path);
+    expect(found("jose munoz")).toEqual(["1"]);
+  } finally {
+    useDatabase(":memory:");
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
