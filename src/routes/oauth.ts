@@ -41,14 +41,16 @@ export const oauthRoutes: RouteDef[] = [
     open: true,
     handler: () => {
       if (!config.indikoUrl) throw notFound("indiko sign-in is not configured");
-      return json({
+      const metadata = {
         resource: config.publicUrl,
         resource_name: "cedarengine",
         logo_uri: LOGO,
         authorization_servers: [config.indikoUrl],
         bearer_methods_supported: ["header"],
         clients: Object.fromEntries(CLIENTS.map((name) => [name, clientId(name)])),
-      });
+      };
+      // The extension reads this before it has permission for the engine's host.
+      return json(metadata, 200, { "access-control-allow-origin": "*" });
     },
   },
   {
