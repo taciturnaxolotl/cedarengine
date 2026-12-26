@@ -36,6 +36,14 @@ export function capOf(counts: Iterable<number>): number {
   return cap;
 }
 
+/** Every run of letters inside a prefix, and the empty one. */
+function partsOf(text: string): string[] {
+  const parts = [""];
+  for (let i = 0; i < text.length; i++)
+    for (let j = i + 1; j <= text.length; j++) parts.push(text.slice(i, j));
+  return parts;
+}
+
 export interface PlanState {
   cap: number;
   /** Queries already answered. */
@@ -54,6 +62,9 @@ interface Plan extends PlanState {
  * A query pegged at the result cap is hiding rows behind it and gets split;
  * one that came back short is complete. When nothing is pending and nothing is
  * pegged, the sweep has seen everybody.
+ *
+ * The directory matches anywhere in a name, so once "mit" has come back short
+ * "smit" can hold nobody new and is never asked.
  */
 export function planDirectory(limit = 100, maxDepth = 4): Plan {
   const rows = db()
@@ -65,11 +76,15 @@ export function planDirectory(limit = 100, maxDepth = 4): Plan {
   const done = new Map(rows.map((row) => [`${row.last}|${row.first}`, row.count]));
   const cap = capOf(rows.map((row) => row.count));
 
+  const complete = (last: string, first: string) => (done.get(`${last}|${first}`) ?? cap) < cap;
+  const covered = (last: string, first: string) =>
+    partsOf(last).some((l) => partsOf(first).some((f) => complete(l, f)));
+
   const queries: Query[] = [];
   const seen = new Set<string>();
   const push = (last: string, first: string) => {
     const key = `${last}|${first}`;
-    if (done.has(key) || seen.has(key)) return;
+    if (done.has(key) || seen.has(key) || covered(last, first)) return;
     seen.add(key);
     queries.push({ last, first });
   };
@@ -89,6 +104,8 @@ export function planDirectory(limit = 100, maxDepth = 4): Plan {
     if (last.length < maxDepth) for (const letter of ALPHABET) push(last + letter, first);
     else for (const letter of ALPHABET) push(last, first + letter);
   }
+  // Shortest first: each one that comes back short rules out longer ones.
+  queries.sort((a, b) => a.last.length + a.first.length - b.last.length - b.first.length);
 
   return {
     cap,

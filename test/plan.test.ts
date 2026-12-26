@@ -31,9 +31,8 @@ describe("planning the directory sweep", () => {
 
     const plan = planDirectory(100);
     expect(plan.cap).toBe(50);
-    // Only the pegged branch is worth asking again, and only one letter deep.
-    expect(plan.queries).toHaveLength(52);
-    expect(plan.queries.every((query) => /^[ms]/.test(query.last))).toBe(true);
+    // One letter deep, and only where every letter is pegged: "sa" is inside "a".
+    expect(plan.queries.map((query) => query.last).sort()).toEqual(["mm", "ms", "sm", "ss"]);
   });
 
   test("once the last name bottoms out it starts pinning the first name", () => {
@@ -43,6 +42,16 @@ describe("planning the directory sweep", () => {
     // The unasked seeds still come first; what matters is how "smit" expanded.
     expect(plan.queries).toContainEqual({ last: "smit", first: "a" });
     expect(plan.queries).not.toContainEqual({ last: "smita", first: "" });
+  });
+
+  test("a search inside one that came back short is never asked", () => {
+    for (const letter of "abcdefghijklmnopqrstuvwxyz") note(letter, "", 50);
+    note("sm", "", 50);
+    note("mi", "", 12);
+    const asked = planDirectory(5000).queries.map((query) => query.last);
+    expect(asked).toContain("sma");
+    expect(asked).not.toContain("smi");
+    expect(asked[0]).toHaveLength(2);
   });
 
   test("settled means nothing left to ask", () => {
