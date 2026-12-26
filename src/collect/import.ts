@@ -141,7 +141,7 @@ export function importHarvests(dir: string) {
       seen: tally.students,
       added: tally.added,
       changed: tally.changed,
-      complete: true,
+      complete: tally.refused.length === 0,
     });
     terms.push({ term, students: tally.students, withBooks: tally.withBooks });
   }

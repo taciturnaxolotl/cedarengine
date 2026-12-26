@@ -196,8 +196,8 @@ export function examsForSections(term: string, names: string[]): Exam[] | null {
  * no booklist who teaches gets the exams they proctor.
  */
 export function examsFor(personId: string, term?: string): ExamWeek | { missing: string } | null {
-  const student = scheduleFor(personId, term);
-  const source = student ?? teachingFor(personId, term);
+  const student = scheduleFor(personId, term, currentTerm());
+  const source = student ?? teachingFor(personId, term, currentTerm());
   if (!source) return null;
   return examWeekFor(personId, student ? "student" : "instructor", {
     ...source,

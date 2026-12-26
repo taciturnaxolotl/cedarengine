@@ -94,7 +94,8 @@ export const peopleRoutes: RouteDef[] = [
     query: [
       {
         name: "term",
-        description: "Term code. Defaults to the current one, then the newest held.",
+        description:
+          "Term code. Defaults to the current one, or the next once finals end, then the newest held.",
       },
     ],
     handler: (request, url) => {
@@ -111,7 +112,8 @@ export const peopleRoutes: RouteDef[] = [
     query: [
       {
         name: "term",
-        description: "Term code. Defaults to the current one, then the newest they taught.",
+        description:
+          "Term code. Defaults to the current one, or the next once finals end, then the newest they taught.",
       },
     ],
     handler: (request, url) => {

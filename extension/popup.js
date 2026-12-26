@@ -117,6 +117,7 @@ function view(state) {
       if (state.detailed) bits.push(`${plural(state.detailed, "detail page")}`);
       if (bits.length) lines.push(bits.join(" · "));
       if (when) lines.push(`last sync ${when}`);
+      if (state.refused) lines.push(`${plural(state.refused, "booklist")} refused: wrong term`);
       if (state.failed?.length) lines.push(`catalog missed: ${state.failed.join(" ")}`);
       if (state.catalogError) lines.push(`catalog: ${state.catalogError}`);
       if (!lines.length) lines.push("idle");
@@ -186,10 +187,10 @@ async function save() {
   }
 }
 
-const run = (type) => async () => {
+const run = (type, options) => async () => {
   render({ phase: type === "sync" ? "directory" : type, note: "starting…" });
   try {
-    const result = await send({ type });
+    const result = await send({ type, ...options });
     render(result); // the resolved value is the final status snapshot
   } catch (error) {
     render({ phase: "idle", error: error.message });
@@ -238,6 +239,7 @@ el("sync").onclick = run("sync");
 el("directory").onclick = run("directory");
 el("catalog").onclick = run("catalog");
 el("booklists").onclick = run("booklists");
+el("refreshBooklists").onclick = run("booklists", { refresh: true });
 el("photos").onclick = run("photos");
 el("details").onclick = run("details");
 

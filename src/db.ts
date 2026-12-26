@@ -117,6 +117,14 @@ CREATE TABLE IF NOT EXISTS sweeps (
 
 CREATE INDEX IF NOT EXISTS sweeps_kind ON sweeps (kind, started_at);
 
+-- Booklists a sweep was handed for the wrong term. Nothing is filed for these
+-- students, so without this the same sweep would ask for them forever.
+CREATE TABLE IF NOT EXISTS booklist_refusals (
+  sweep      INTEGER NOT NULL,
+  student_id TEXT NOT NULL,
+  PRIMARY KEY (sweep, student_id)
+) STRICT;
+
 -- Sweep bookkeeping: which (last, first) prefix pairs have been asked, and how
 -- many rows came back. A run that dies mid-sweep resumes from these.
 CREATE TABLE IF NOT EXISTS sweep_queries (

@@ -9,6 +9,7 @@
  */
 
 import { db } from "../db";
+import { byTerm } from "../lib/terms";
 
 /** The sentinel term for "every course in the catalog, offered or not". */
 export const ALL_COURSES = "ALL";
@@ -226,6 +227,21 @@ export function sectionsByName(term: string, names: string[]): SectionRow[] {
     .all(term, ...wanted);
 }
 
+/** Every section name held, by term. */
+export function sectionNames(): Map<string, Set<string>> {
+  const names = new Map<string, Set<string>>();
+  const rows = db()
+    .query<{ term: string; name: string }, []>(
+      "SELECT term, UPPER(name) AS name FROM sections WHERE name IS NOT NULL",
+    )
+    .all();
+  for (const { term, name } of rows) {
+    const held = names.get(term) ?? new Set();
+    names.set(term, held.add(name));
+  }
+  return names;
+}
+
 /**
  * The LIKE is a cheap prefilter so SQLite only parses the payloads that could
  * match; json_each is the real test, so "123" never matches "1234".
@@ -251,15 +267,8 @@ export function termsTaughtBy(facultyId: string): string[] {
     )
     .all(...taughtArgs(facultyId))
     .map((row) => row.term)
-    .sort(termOrder);
+    .sort(byTerm);
 }
-
-/** "2026FA" before "2027SP" before "2027SU": by year, then spring, summer, fall. */
-const termOrder = (a: string, b: string): number => {
-  const rank = (t: string) =>
-    Number(t.slice(0, 4)) * 10 + ({ SP: 1, SU: 2, FA: 3 }[t.slice(4)] ?? 0);
-  return rank(a) - rank(b);
-};
 
 /**
  * One course by code, preferring the term asked for and falling back to the

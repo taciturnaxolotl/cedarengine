@@ -17,6 +17,7 @@
  */
 
 import { stream } from "../lib/seeded";
+import { currentTerm } from "../lib/terms";
 import { type SectionRow, searchSections } from "../store/catalog";
 import { examWeekFor } from "./exams";
 import {
@@ -89,21 +90,29 @@ function substituted<T extends Weeked>(real: T, personId: string): T {
 }
 
 /** The generated week, or null when there is no real week to obscure. */
-export function generatedScheduleFor(studentId: string, term?: string): Schedule | null {
-  const real = scheduleFor(studentId, term);
+export function generatedScheduleFor(
+  studentId: string,
+  term?: string,
+  usual?: string,
+): Schedule | null {
+  const real = scheduleFor(studentId, term, usual);
   return real ? { ...substituted(real, studentId), unmatched: [] } : null;
 }
 
 /** The generated teaching load, for a professor whose whereabouts level 1 must also obscure. */
-export function generatedTeachingFor(facultyId: string, term?: string): Teaching | null {
-  const real = teachingFor(facultyId, term);
+export function generatedTeachingFor(
+  facultyId: string,
+  term?: string,
+  usual?: string,
+): Teaching | null {
+  const real = teachingFor(facultyId, term, usual);
   return real ? substituted(real, facultyId) : null;
 }
 
 /** Finals for whichever invented week the person has, so the exam page cannot cross-check the real one. */
 export function generatedExamsFor(personId: string, term?: string) {
-  const student = generatedScheduleFor(personId, term);
+  const student = generatedScheduleFor(personId, term, currentTerm());
   if (student) return examWeekFor(personId, "student", student);
-  const teaching = generatedTeachingFor(personId, term);
+  const teaching = generatedTeachingFor(personId, term, currentTerm());
   return teaching ? examWeekFor(personId, "instructor", { ...teaching, unmatched: [] }) : null;
 }

@@ -230,6 +230,7 @@ struct Schedule: Decodable, Sendable {
     }
 
     let term: String
+    let terms: [String]
     let credits: Double?
     let week: [Day]
     let sections: [Section]
@@ -379,8 +380,9 @@ struct API: Sendable {
 
     /// Nil when the engine holds no booklist for them, which is most staff and
     /// anyone the campus store never sold a book to.
-    func schedule(for id: String, _ source: Source = .network) async throws -> Schedule? {
-        try await optional("v1/people/\(id)/schedule", source)
+    /// The server picks the term when none is given.
+    func schedule(for id: String, term: String? = nil, _ source: Source = .network) async throws -> Schedule? {
+        try await optional("v1/people/\(id)/schedule", term: term, source)
     }
 
     func person(_ id: String, _ source: Source = .network) async throws -> Person {
@@ -395,8 +397,8 @@ struct API: Sendable {
     }
 
     /// Nil for anyone no section lists as an instructor.
-    func teaching(for id: String, _ source: Source = .network) async throws -> Schedule? {
-        try await optional("v1/people/\(id)/teaching", source)
+    func teaching(for id: String, term: String? = nil, _ source: Source = .network) async throws -> Schedule? {
+        try await optional("v1/people/\(id)/teaching", term: term, source)
     }
 
     func major(for id: String, _ source: Source = .network) async throws -> MajorGuess? {
@@ -407,11 +409,14 @@ struct API: Sendable {
         try await get("v1/people/\(id)/history", source: source)
     }
 
-    private func optional<T: Decodable>(_ path: String, _ source: Source) async throws -> T? {
+    private func optional<T: Decodable>(
+        _ path: String, term: String? = nil, _ source: Source
+    ) async throws -> T? {
+        let query = term.map { ["term": $0] } ?? [:]
         do {
-            return try await get(path, source: source)
+            return try await get(path, query, source: source)
         } catch APIError.notFound {
-            if source == .network { Disk.write(Data("null".utf8), for: Disk.key(path, [:])) }
+            if source == .network { Disk.write(Data("null".utf8), for: Disk.key(path, query)) }
             return nil
         }
     }

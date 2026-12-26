@@ -9,6 +9,8 @@
  */
 
 import { db } from "../db";
+import { byTerm } from "../lib/terms";
+import { sectionNames } from "./catalog";
 
 export interface Book {
   department?: string;
@@ -88,7 +90,8 @@ export function enrolmentOf(studentId: string, term?: string): Enrolment[] {
       term: row.term,
       sections: sectionsFromBooks(JSON.parse(row.books) as Book[]),
       fetchedAt: row.fetchedAt,
-    }));
+    }))
+    .sort((a, b) => byTerm(a.term, b.term));
 }
 
 export interface IngestTally {
@@ -96,6 +99,21 @@ export interface IngestTally {
   withBooks: number;
   added: number;
   changed: number;
+  /** Ids whose list belonged to another term, and was not filed. */
+  refused: string[];
+}
+
+/** The store's request names no term, so a list is judged by sections only another term's catalog has. */
+function wrongTerm(term: string): (books: Book[] | undefined) => boolean {
+  const names = sectionNames();
+  const own = names.get(term);
+  if (!own) return () => false;
+  names.delete(term);
+  const others = [...names.values()];
+  return (books) =>
+    sectionsFromBooks(books).some(
+      (name) => !own.has(name) && others.some((held) => held.has(name)),
+    );
 }
 
 /**
@@ -126,12 +144,17 @@ export function ingestHarvest(
      VALUES (?, ?, ?, ?, ?, ?)`,
   );
 
-  const tally: IngestTally = { students: 0, withBooks: 0, added: 0, changed: 0 };
+  const tally: IngestTally = { students: 0, withBooks: 0, added: 0, changed: 0, refused: [] };
+  const foreign = wrongTerm(term);
   const run = database.transaction(() => {
     for (const row of rows) {
       const id = String(row.id ?? "").trim();
       if (!id) continue;
       tally.students++;
+      if (foreign(row.books)) {
+        tally.refused.push(id);
+        continue;
+      }
 
       const codes = codesFromBooks(row.books);
       if (codes.length) tally.withBooks++;

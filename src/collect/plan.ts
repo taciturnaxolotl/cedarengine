@@ -9,7 +9,7 @@
  */
 
 import { db } from "../db";
-import { currentTerm } from "../lib/terms";
+import { byTerm, currentTerm, termOrder } from "../lib/terms";
 import { ALL_COURSES, termStats } from "../store/catalog";
 
 export interface Query {
@@ -99,19 +99,36 @@ export function planDirectory(limit = 100, maxDepth = 4): Plan {
   };
 }
 
-/** Students with no booklist on file for a term. The harvester's to-do list. */
-export function planBooklists(term: string, limit = 500, types = ["UG", "UGO", "GS", "P4"]) {
+const STUDENT_TYPES = ["UG", "UGO", "GS", "P4"];
+
+/** A refresh leaves alone anything fetched this recently, so one that dies can be resumed. */
+const REFRESH_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Students with no booklist on file for a term. The harvester's to-do list.
+ *
+ * A refresh also asks again about anyone whose list is over a day old, after
+ * the students with none. Whoever `sweep` was refused is left for the next one.
+ */
+export function planBooklists(
+  term: string,
+  limit = 500,
+  { refresh = false, sweep = 0 }: { refresh?: boolean; sweep?: number } = {},
+) {
+  const cutoff = refresh ? new Date(Date.now() - REFRESH_AFTER_MS).toISOString() : "";
   const rows = db()
-    .query<{ id: string }, string[]>(
+    .query<{ id: string }, (string | number)[]>(
       `SELECT p.id FROM people p
+       LEFT JOIN booklists b ON b.term = ? AND b.student_id = p.id
        WHERE p.present = 1
-         AND p.student_type IN (${types.map(() => "?").join(",")})
+         AND p.student_type IN (${STUDENT_TYPES.map(() => "?").join(",")})
+         AND (b.student_id IS NULL OR b.fetched_at < ?)
          AND NOT EXISTS (
-           SELECT 1 FROM booklists b WHERE b.term = ? AND b.student_id = p.id
+           SELECT 1 FROM booklist_refusals r WHERE r.sweep = ? AND r.student_id = p.id
          )
-       ORDER BY p.last_name, p.first_name`,
+       ORDER BY b.student_id IS NOT NULL, p.last_name, p.first_name`,
     )
-    .all(...types, term);
+    .all(term, ...STUDENT_TYPES, cutoff, sweep);
   return { term, remaining: rows.length, ids: rows.slice(0, limit).map((r) => r.id) };
 }
 
@@ -174,15 +191,6 @@ function stalePeople<Row>({ table, maxAgeDays, columns = "p.id AS id", filter }:
     .all(cutoff);
 }
 
-const SEASONS: Record<string, number> = { SP: 0, SU: 1, FA: 2 };
-
-/** A term code as a sortable number, or null for a suffix we do not know. */
-export function termOrder(code: string): number | null {
-  const match = /^(\d{4})(SP|SU|FA)$/.exec(code);
-  if (!match) return null;
-  return Number(match[1]) * 10 + SEASONS[match[2]!]!;
-}
-
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
@@ -198,7 +206,7 @@ export function planCatalog(listed: string[], now = new Date()) {
   const floor = termOrder(currentTerm(now))!;
   const terms = [...new Set(listed)]
     .filter((code) => (termOrder(code) ?? -1) >= floor)
-    .sort((a, b) => termOrder(a)! - termOrder(b)!);
+    .sort(byTerm);
 
   const held = termStats().find((t) => t.term === ALL_COURSES)?.fetchedAt;
   const allCourses = !held || now.getTime() - Date.parse(held) >= WEEK_MS;

@@ -12,9 +12,8 @@ struct PersonView: View {
     @State private var fresh: Person?
     private var person: Person { fresh ?? library.current(initial) }
 
-    @State private var schedule: Schedule?
-    @State private var teaching: Schedule?
-    @State private var teachingDay = 1
+    @State private var schedule = Timetable()
+    @State private var teaching = Timetable()
     @State private var major: MajorGuess?
     @State private var history: History?
     @State private var facts: [Fact] = []
@@ -22,7 +21,6 @@ struct PersonView: View {
     @State private var loaded = false
     /// Why the server's answers did not arrive, so the page admits it is showing the cache.
     @State private var problem: String?
-    @State private var day = 1
     @State private var viewing: Viewing?
     @Namespace private var zoom
 
@@ -49,14 +47,20 @@ struct PersonView: View {
             if !roommates.suitemates.isEmpty {
                 peopleSection(roommates.suite.map { "Suite \($0)" } ?? "Suitemates", roommates.suitemates)
             }
-            if let teaching {
-                ScheduleSection(title: "Teaching", schedule: teaching, day: $teachingDay)
-                courses(teaching)
+            if let taught = teaching.schedule {
+                ScheduleSection(title: "Teaching", schedule: taught, day: $teaching.day) { term in
+                    let api = library.api, id = person.id
+                    Task { await show(term, in: $teaching) { try await api.teaching(for: id, term: term, $0) } }
+                }
+                courses(taught)
             }
             if !person.isEmployee {
-                if let schedule {
-                    ScheduleSection(title: "Schedule", schedule: schedule, day: $day)
-                    if !schedule.online.isEmpty { online(schedule.online) }
+                if let taken = schedule.schedule {
+                    ScheduleSection(title: "Schedule", schedule: taken, day: $schedule.day) { term in
+                        let api = library.api, id = person.id
+                        Task { await show(term, in: $schedule) { try await api.schedule(for: id, term: term, $0) } }
+                    }
+                    if !taken.online.isEmpty { online(taken.online) }
                 }
                 if let major, major.school != nil || !major.guesses.isEmpty { majorSection(major) }
             }
@@ -304,8 +308,9 @@ struct PersonView: View {
         let id = person.id
         if let found = try? await api.person(id, source) { fresh = found }
         let employee = person.isEmployee
-        async let scheduleResult = Result { employee ? nil : try await api.schedule(for: id, source) }
-        async let teachingResult = Result { try await api.teaching(for: id, source) }
+        let scheduleTerm = schedule.picked, teachingTerm = teaching.picked
+        async let scheduleResult = Result { employee ? nil : try await api.schedule(for: id, term: scheduleTerm, source) }
+        async let teachingResult = Result { try await api.teaching(for: id, term: teachingTerm, source) }
         async let majorResult = Result { try await api.major(for: id, source) }
         async let historyResult = Result { try await api.history(for: id, source) }
         async let factsResult = Result { try await api.facts(for: id, source) }
@@ -315,14 +320,9 @@ struct PersonView: View {
         let schedule = await scheduleResult, teaching = await teachingResult, major = await majorResult
         let history = await historyResult, facts = await factsResult, roommates = await roommatesResult
 
-        if case .success(let found) = schedule {
-            if let found, self.schedule == nil { day = ScheduleSection.startingDay(in: found) }
-            self.schedule = found
-        } else if Self.hidden(schedule) { self.schedule = nil }
-        if case .success(let found) = teaching {
-            if let found, self.teaching == nil { teachingDay = ScheduleSection.startingDay(in: found) }
-            self.teaching = found
-        } else if Self.hidden(teaching) { self.teaching = nil }
+        // A term picked while these were in flight has its own request.
+        if scheduleTerm == self.schedule.picked { self.schedule.settle(schedule) }
+        if teachingTerm == self.teaching.picked { self.teaching.settle(teaching) }
         if case .success(let found) = major { self.major = found } else if Self.hidden(major) { self.major = nil }
         if case .success(let found) = history { self.history = found } else if Self.hidden(history) { self.history = nil }
         if case .success(let found) = facts { self.facts = found } else if Self.hidden(facts) { self.facts = [] }
@@ -336,7 +336,23 @@ struct PersonView: View {
             .localizedDescription
     }
 
-    private static func hidden<T>(_ result: Result<T, any Error>) -> Bool {
+    /// Another term, from the cache and then the server, unless a later pick overtook it.
+    private func show(
+        _ term: String, in timetable: Binding<Timetable>,
+        fetch: @escaping @Sendable (Source) async throws -> Schedule?
+    ) async {
+        timetable.wrappedValue.picked = term
+        if let cached = try? await fetch(.cache), timetable.wrappedValue.picked == term {
+            timetable.wrappedValue.take(cached)
+        }
+        async let fetched = Result { try await fetch(.network) }
+        let answer = await fetched
+        guard timetable.wrappedValue.picked == term else { return }
+        timetable.wrappedValue.settle(answer)
+        if let failure = answer.failure, failure.isTransient { problem = failure.localizedDescription }
+    }
+
+    fileprivate static func hidden<T>(_ result: Result<T, any Error>) -> Bool {
         guard case .failure(let error) = result, case APIError.forbidden = error else { return false }
         return true
     }
@@ -361,10 +377,29 @@ struct Field: View {
 
 // MARK: - Schedule
 
+/// One person's week, and which term and day of it is showing.
+@MainActor private struct Timetable {
+    private(set) var schedule: Schedule?
+    var day = 1
+    /// The term picked by hand; nil leaves it to the server.
+    var picked: String?
+
+    mutating func take(_ found: Schedule?) {
+        if let found, found.term != schedule?.term { day = ScheduleSection.startingDay(in: found) }
+        schedule = found
+    }
+
+    /// A failed fetch keeps what is showing, unless this role may no longer see it.
+    mutating func settle(_ answer: Result<Schedule?, any Error>) {
+        if case .success(let found) = answer { take(found) } else if PersonView.hidden(answer) { schedule = nil }
+    }
+}
+
 struct ScheduleSection: View {
     let title: String
     let schedule: Schedule
     @Binding var day: Int
+    let pick: (String) -> Void
 
     private var selected: Schedule.Day? { schedule.week.first { $0.day == day } }
 
@@ -382,18 +417,37 @@ struct ScheduleSection: View {
                 HStack {
                     Text(title)
                     Spacer()
-                    Text(credits)
+                    term
                 }
-                Picker("Day", selection: $day) {
-                    ForEach(schedule.week) { d in
-                        Text(d.label.prefix(3)).tag(d.day)
+                if !schedule.week.isEmpty {
+                    Picker("Day", selection: $day) {
+                        ForEach(schedule.week) { d in
+                            Text(d.label.prefix(3)).tag(d.day)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .textCase(nil)
+                    .padding(.horizontal, -20)
+                    .padding(.bottom, 4)
                 }
-                .pickerStyle(.segmented)
-                .textCase(nil)
-                .padding(.horizontal, -20)
-                .padding(.bottom, 4)
             }
+        }
+    }
+
+    @ViewBuilder private var term: some View {
+        if schedule.terms.count > 1 {
+            Menu {
+                Picker("Term", selection: Binding(get: { schedule.term }, set: { pick($0) })) {
+                    ForEach(schedule.terms.reversed(), id: \.self) { Text($0).tag($0) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(credits)
+                    Image(systemName: "chevron.up.chevron.down").imageScale(.small)
+                }
+            }
+        } else {
+            Text(credits)
         }
     }
 

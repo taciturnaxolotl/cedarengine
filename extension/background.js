@@ -453,14 +453,20 @@ async function storeTab() {
   return tab;
 }
 
-export async function syncBooklists({ term } = {}) {
+export async function syncBooklists({ term, refresh = false } = {}) {
   const config = await settings();
   const manifest = await engine("/v1/sync/manifest");
   const wanted = term || config.term || manifest.term;
 
-  let plan = await engine("/v1/sync/start", { kind: "booklists", term: wanted, limit: 500 });
+  let plan = await engine("/v1/sync/start", {
+    kind: "booklists",
+    term: wanted,
+    limit: 500,
+    refresh,
+  });
   const sweep = plan.sweep;
   let collected = 0;
+  let refused = 0;
   let tab = await storeTab();
 
   // Auth first: don't harvest until the WAF challenge is actually solved, or the
@@ -486,14 +492,16 @@ export async function syncBooklists({ term } = {}) {
 
     const { rows = [], challenged = false } = result?.result ?? {};
     if (rows.length) {
-      const posted = await engine("/v1/sync/booklists", { sweep, term: wanted, rows });
+      const posted = await engine("/v1/sync/booklists", { sweep, term: wanted, refresh, rows });
       collected += rows.length;
+      refused = posted.refused ?? 0;
       plan = posted;
       await setStatus({
         phase: "booklists",
         note: null,
         term: wanted,
         collected,
+        refused,
         queued: posted.remaining,
       });
       if (posted.done) break;
@@ -515,7 +523,7 @@ export async function syncBooklists({ term } = {}) {
     if (!rows.length && !challenged) break; // nothing moving; stop rather than spin
   }
 
-  return setStatus({ phase: "idle", booklistsAt: Date.now(), term: wanted, collected });
+  return setStatus({ phase: "idle", booklistsAt: Date.now(), term: wanted, collected, refused });
 }
 
 // ---- directory photos ----------------------------------------------------
@@ -684,7 +692,7 @@ chrome.runtime.onMessage.addListener((message, _sender, respond) => {
     sync: () => syncAll({ refresh: message.refresh }),
     directory: () => syncDirectory({ refresh: message.refresh }),
     catalog: () => syncCatalog(),
-    booklists: () => syncBooklists({ term: message.term }),
+    booklists: () => syncBooklists({ term: message.term, refresh: message.refresh }),
     photos: () => syncPhotos(),
     details: () => syncDetails(),
     manifest: () => engine("/v1/sync/manifest"),

@@ -97,6 +97,19 @@ export function finishSweep(id: number, tally: SweepTally = {}): void {
     .run(new Date().toISOString(), tally.complete ? 1 : 0, tally.note ?? null, id);
 }
 
+/** Remember who a booklist sweep was refused, and say how many that makes. */
+export function noteRefusals(sweep: number, ids: string[]): number {
+  const insert = db().query(
+    "INSERT OR IGNORE INTO booklist_refusals (sweep, student_id) VALUES (?, ?)",
+  );
+  for (const id of ids) insert.run(sweep, id);
+  return (
+    db()
+      .query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM booklist_refusals WHERE sweep = ?")
+      .get(sweep)?.n ?? 0
+  );
+}
+
 export const recentSweeps = (limit = 20): Sweep[] =>
   db()
     .query<Sweep, [number]>(

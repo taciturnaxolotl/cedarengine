@@ -26,14 +26,17 @@ import { currentTerm } from "../lib/terms";
 import { ALL_COURSES } from "../store/catalog";
 import { type DetailRow, type DetailTally, markNoDetails, putDetails } from "../store/details";
 import { ingestHarvest } from "../store/harvest";
-import { bumpSweep, finishSweep, lastSweep, startSweep } from "../store/history";
+import { bumpSweep, finishSweep, lastSweep, noteRefusals, startSweep } from "../store/history";
 import { retireUnseen, upsertPeople } from "../store/people";
 import { markNoPhoto, type PhotoRow, putPhotos } from "../store/photos";
 import type { RouteDef } from "./types";
 
 interface StartBody {
   kind?: "directory" | "booklists" | "catalog" | "photos" | "details";
-  /** Sweep the whole name space again. Required before anyone can be retired. */
+  /**
+   * Directory: sweep the whole name space again, required before anyone can be
+   * retired. Booklists: ask again about students who already have one.
+   */
   refresh?: boolean;
   term?: string;
   limit?: number;
@@ -60,6 +63,8 @@ interface DirectoryBody {
 interface BooklistBody {
   sweep?: number;
   term?: string;
+  /** Whatever the sweep was started with. */
+  refresh?: boolean;
   rows?: { id: string | number; books?: any[] }[];
 }
 
@@ -158,8 +163,9 @@ export const syncRoutes: RouteDef[] = [
 
       if (kind === "booklists") {
         const term = options.term ?? currentTerm();
-        const sweep = startSweep("booklists", "extension", term);
-        return json({ sweep, kind, ...planBooklists(term, options.limit ?? 500) });
+        const refresh = options.refresh === true;
+        const sweep = startSweep("booklists", "extension", refresh ? `${term} refresh` : term);
+        return json({ sweep, kind, ...planBooklists(term, options.limit ?? 500, { refresh }) });
       }
 
       if (kind === "photos") {
@@ -235,7 +241,7 @@ export const syncRoutes: RouteDef[] = [
     path: "/v1/sync/booklists",
     tag: "sync",
     summary: "Post harvested booklists and get the next batch of ids",
-    body: '{ "sweep": 13, "term": "2027SP", "rows": [{ "id": "1234567", "books": [...] }] }',
+    body: '{ "sweep": 13, "term": "2027SP", "refresh": false, "rows": [{ "id": "1234567", "books": [...] }] }',
     handler: async (request) => {
       const payload = await body<BooklistBody>(request);
       const term = payload.term ?? currentTerm();
@@ -251,11 +257,17 @@ export const syncRoutes: RouteDef[] = [
         });
       }
 
-      const plan = planBooklists(term, 500);
+      const refused = payload.sweep
+        ? noteRefusals(payload.sweep, tally.refused)
+        : tally.refused.length;
+      const plan = planBooklists(term, 500, { refresh: payload.refresh, sweep: payload.sweep });
       if (payload.sweep && plan.remaining === 0) {
-        finishSweep(payload.sweep, { complete: true, note: term });
+        finishSweep(payload.sweep, {
+          complete: refused === 0,
+          note: refused ? `${term} · ${refused} refused, wrong term` : undefined,
+        });
       }
-      return json({ ...plan, ...tally, term, done: plan.remaining === 0 });
+      return json({ ...plan, ...tally, refused, term, done: plan.remaining === 0 });
     },
   },
   personSweepRoute<PhotoRow, { stored: number; unchanged: number }>({

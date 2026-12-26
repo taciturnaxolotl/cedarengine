@@ -15,6 +15,25 @@ export function currentTerm(now = new Date()): string {
   return `${year}SP`;
 }
 
+/** The term after this one: fall, then spring of the next year, then summer. */
+export function nextTerm(term: string): string {
+  const year = Number(term.slice(0, 4));
+  if (term.endsWith("FA")) return `${year + 1}SP`;
+  return term.endsWith("SP") ? `${year}SU` : `${year}FA`;
+}
+
+const SEASONS: Record<string, number> = { SP: 0, SU: 1, FA: 2 };
+
+/** A term code as a sortable number, or null for a suffix we do not know. */
+export function termOrder(code: string): number | null {
+  const match = /^(\d{4})(SP|SU|FA)$/.exec(code);
+  if (!match) return null;
+  return Number(match[1]) * 10 + SEASONS[match[2]!]!;
+}
+
+/** Oldest term first, unknown codes before all of them. */
+export const byTerm = (a: string, b: string): number => (termOrder(a) ?? -1) - (termOrder(b) ?? -1);
+
 /** August starts the academic year, so "2026-2027" is right from then on. */
 export function catalogYear(now = new Date()): string {
   const start = now.getMonth() >= 7 ? now.getFullYear() : now.getFullYear() - 1;

@@ -14,8 +14,9 @@
  * bookstore knows about, which is most of it and not all of it.
  */
 
-import { currentTerm } from "../lib/terms";
+import { currentTerm, nextTerm } from "../lib/terms";
 import { type SectionRow, sectionsByName, sectionsTaughtBy, termsTaughtBy } from "../store/catalog";
+import { examSchedule } from "../store/exams";
 import { enrolmentOf } from "../store/harvest";
 import { personById } from "../store/people";
 
@@ -262,12 +263,30 @@ function placeOf(rooms: Slot["rooms"]): { building: string | null; room: string 
   };
 }
 
-export function scheduleFor(studentId: string, term?: string): Schedule | null {
+/** The term to open on: the next one from the day after the last final, else the calendar's. */
+export function displayTerm(now = new Date()): string {
+  const term = currentTerm(now);
+  const exams = examSchedule(term);
+  if (!exams) return term;
+  const last = [...exams.slots, ...(exams.fallback ? [exams.fallback] : [])]
+    .map((slot) => slot.date)
+    .sort()
+    .at(-1);
+  const today = now.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  return last && today > last ? nextTerm(term) : term;
+}
+
+/** `usual` is the term to open on when none is asked for, if they have it. */
+export function scheduleFor(
+  studentId: string,
+  term?: string,
+  usual = displayTerm(),
+): Schedule | null {
   const harvested = enrolmentOf(studentId);
   if (!harvested.length) return null;
 
   const wanted =
-    term ?? harvested.find((row) => row.term === currentTerm())?.term ?? harvested.at(-1)!.term;
+    term ?? harvested.find((row) => row.term === usual)?.term ?? harvested.at(-1)!.term;
   const held = harvested.find((row) => row.term === wanted);
   const person = personById(studentId);
 
@@ -312,10 +331,14 @@ export interface Teaching {
  * the same id the directory uses, so this is a lookup rather than a guess at
  * matching "Dr. Nathan E. Averbeck" against a directory row.
  */
-export function teachingFor(facultyId: string, term?: string): Teaching | null {
+export function teachingFor(
+  facultyId: string,
+  term?: string,
+  usual = displayTerm(),
+): Teaching | null {
   const terms = termsTaughtBy(facultyId);
   if (!terms.length) return null;
-  const wanted = term ?? (terms.includes(currentTerm()) ? currentTerm() : terms.at(-1)!);
+  const wanted = term ?? (terms.includes(usual) ? usual : terms.at(-1)!);
   const rows = sectionsTaughtBy(facultyId, wanted);
   const { scheduled, week } = arrange(rows);
   const person = personById(facultyId);

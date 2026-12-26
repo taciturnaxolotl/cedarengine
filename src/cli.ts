@@ -239,6 +239,7 @@ async function main(): Promise<void> {
       say("with books", n(result.withBooks));
       say("new", n(result.added));
       say("changed", n(result.changed));
+      if (result.refused.length) say("wrong term", n(result.refused.length));
       return;
     }
 
