@@ -121,6 +121,15 @@ const sweepStartedAt = (id: number): string | null =>
   db().query<{ started_at: string }, [number]>("SELECT started_at FROM sweeps WHERE id = ?").get(id)
     ?.started_at ?? null;
 
+/** A directory refresh cut short in the last day, to carry on rather than start over. */
+const openRefresh = (): number | null =>
+  db()
+    .query<{ id: number }, [string]>(
+      `SELECT id FROM sweeps WHERE kind = 'directory' AND note = 'refresh'
+         AND finished_at IS NULL AND started_at > ? ORDER BY id DESC LIMIT 1`,
+    )
+    .get(new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())?.id ?? null;
+
 export const syncRoutes: RouteDef[] = [
   {
     method: "GET",
@@ -180,8 +189,10 @@ export const syncRoutes: RouteDef[] = [
 
       // A fresh generation is the only thing that can prove somebody left, so
       // refreshing clears the record of which queries have been asked.
-      if (options.refresh) db().exec("DELETE FROM sweep_queries");
-      const sweep = startSweep("directory", "extension", options.refresh ? "refresh" : undefined);
+      const resumed = options.refresh ? openRefresh() : null;
+      if (options.refresh && !resumed) db().exec("DELETE FROM sweep_queries");
+      const sweep =
+        resumed ?? startSweep("directory", "extension", options.refresh ? "refresh" : undefined);
       return json({ sweep, kind, ...planDirectory(options.limit ?? 100) });
     },
   },

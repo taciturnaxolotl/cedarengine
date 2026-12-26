@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>cedarengine sync</title>
+    <style>
+      :root {
+        --ink: #ece7df;
+        --dim: #8b8378;
+        --bg: #14120f;
+        --panel: #1c1916;
+        --line: #2b2621;
+        --pink: #ff87d7;
+      }
+      * { box-sizing: border-box; margin: 0; }
+      html { background: var(--bg); }
+      body {
+        max-width: 480px;
+        background: var(--bg);
+        color: var(--ink);
+        font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+        margin: 0 auto;
+        padding: 48px 14px;
+      }
+      h1 { font-size: 13px; font-weight: 700; letter-spacing: 0.02em; }
+      h1 span { color: var(--pink); }
+      p.sub { color: var(--dim); margin-bottom: 12px; }
+      label { display: block; color: var(--dim); margin-top: 9px; }
+      input {
+        width: 100%;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        color: var(--ink);
+        font: inherit;
+        padding: 5px 6px;
+        margin-top: 2px;
+      }
+      .row { display: flex; gap: 6px; margin-top: 12px; align-items: center; }
+      button {
+        flex: 1;
+        background: var(--pink);
+        color: #14120f;
+        border: 0;
+        font: inherit;
+        font-weight: 700;
+        padding: 6px 8px;
+        cursor: pointer;
+      }
+      button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+      button:disabled { opacity: 0.45; cursor: default; }
+      .step {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        gap: 0 8px;
+        align-items: center;
+        margin: 0;
+        padding: 5px 0;
+        border-top: 1px solid var(--line);
+        color: var(--ink);
+        cursor: pointer;
+      }
+      .step input { width: auto; margin: 0; accent-color: var(--pink); }
+      .step time, .step small { color: var(--dim); font-size: 11px; }
+      .step small { grid-column: 2 / -1; }
+      .step small:empty { display: none; }
+      .step.live span { color: var(--pink); }
+      .bar { height: 4px; background: var(--line); margin-top: 12px; overflow: hidden; }
+      .bar > i { display: block; height: 100%; width: 0; background: var(--pink); transition: width 0.3s ease; }
+      .err { color: var(--pink); margin-top: 10px; white-space: pre-wrap; }
+      details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+      summary { color: var(--dim); cursor: pointer; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <h1>cedar<span>engine</span> sync</h1>
+    <p class="sub">fetches what only your browser can reach</p>
+
+    <div id="steps"></div>
+    <div class="bar" id="bar" hidden><i></i></div>
+    <div class="err" id="errors" hidden></div>
+    <div class="row">
+      <button id="update" type="button">Update</button>
+      <button id="stop" type="button" class="ghost" hidden>Stop</button>
+    </div>
+
+    <details id="settings">
+      <summary id="account">settings</summary>
+      <label>engine url<input id="engine" /></label>
+      <div class="row">
+        <button id="signin" type="button" class="ghost">Sign in with indiko</button>
+      </div>
+      <label>or a bearer token<input id="token" type="password" /></label>
+      <label>term, only if the store lists several<input id="term" placeholder="2027SP" /></label>
+    </details>
+    <script src="sync.js" type="module"></script>
+  </body>
+</html>

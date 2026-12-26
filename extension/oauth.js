@@ -50,7 +50,7 @@ function store(grant, data) {
   });
 }
 
-/** Interactive sign-in. Needs host permission for indiko, which the popup requests first. */
+/** Interactive sign-in. Needs host permission for indiko, which the page requests first. */
 export async function signIn(engineBase) {
   const cfg = await discover(engineBase);
   const redirectUri = chrome.identity.getRedirectURL();

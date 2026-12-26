@@ -1,11 +1,16 @@
 {
   "manifest_version": 3,
   "name": "cedarengine sync",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Keeps a cedarengine database current from the browser you are already signed into.",
-  "permissions": ["storage", "alarms", "scripting", "tabs", "identity"],
-  "host_permissions": ["https://selfservice.cedarville.edu/*", "https://store.cedarville.edu/*"],
+  "permissions": ["storage", "scripting", "tabs", "identity"],
+  "host_permissions": [
+    "https://selfservice.cedarville.edu/*",
+    "https://store.cedarville.edu/*",
+    "https://cedarengine.dunkirk.sh/*",
+    "https://indiko.dunkirk.sh/*"
+  ],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
   "background": { "service_worker": "background.js", "type": "module" },
-  "action": { "default_popup": "popup.html", "default_title": "cedarengine sync" }
+  "action": { "default_title": "cedarengine sync" }
 }
