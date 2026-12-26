@@ -1,6 +1,6 @@
 /** Everything read from Self-Service: the directory, its photos and pages, and the course catalog. */
 
-import { BATCH, DELAY_MS, engine, report, Stopped, sleep } from "./engine.js";
+import { BATCH, engine, pool, report, Stopped, sleep } from "./engine.js";
 
 const DIRECTORY = "https://selfservice.cedarville.edu";
 const DIRECTORY_PAGE = `${DIRECTORY}/CedarInfo/Directory`;
@@ -103,25 +103,33 @@ export async function ensureSelfService() {
   return false;
 }
 
+/** About what a whole sweep takes. The engine only knows the next few, so its own count starts low. */
+const USUAL_SEARCHES = 2300;
+
 /** Every run asks for the whole directory again; the engine resumes one cut short today. */
-export async function syncDirectory() {
+export async function syncDirectory(report) {
   let plan = await engine("/v1/sync/start", { kind: "directory", refresh: true, limit: BATCH });
   const { sweep } = plan;
-  let asked = 0;
-  let added = 0;
+  const stats = { new: 0, changed: 0, gone: 0 };
+  const base = plan.asked;
 
   while (plan.queries?.length) {
     const results = [];
-    for (const { last, first } of plan.queries) {
+    const { asked, pending } = plan;
+    await pool(plan.queries, async ({ last, first }) => {
       results.push({ last, first, people: await directoryQuery(last, first) });
-      await report({ done: ++asked, left: plan.pending - results.length });
-      await sleep(DELAY_MS);
-    }
+      const done = asked + results.length;
+      const left = Math.max(pending - results.length, USUAL_SEARCHES - done);
+      await report({ base, done, left });
+    });
     plan = await engine("/v1/sync/directory", { sweep, results, limit: BATCH });
-    added += plan.added;
+    stats.new += plan.added;
+    stats.changed += plan.changed;
+    stats.gone += plan.vanished;
+    await report({ stats });
     if (plan.done) break;
   }
-  return `${asked} searches, ${added} new`;
+  return stats;
 }
 
 // ---- the catalog ---------------------------------------------------------
@@ -193,7 +201,8 @@ async function everyPage(token, criteria, key, onPage) {
   return [...byId.values()];
 }
 
-export async function syncCatalog() {
+export async function syncCatalog(report) {
+  const stats = { sections: 0, courses: 0 };
   const token = await courseSearchToken();
   const vocabulary = await courseJson(token, "/Student/Student/Courses/GetCatalogAdvancedSearch");
   const listed = (vocabulary.Terms ?? []).map((term) => term.Item1);
@@ -205,7 +214,7 @@ export async function syncCatalog() {
 
   const fetchOne = async (term) => {
     const progress = (phase) => (page, pages) =>
-      report({ note: `${term} ${phase}`, done: page, left: pages - page });
+      report({ note: `${term} ${phase}, page ${page} of ${pages}` });
     // The every-course listing has no sections, and no term to narrow it.
     const all = term === "ALL";
     const criteria = all ? {} : { terms: [term] };
@@ -217,7 +226,14 @@ export async function syncCatalog() {
       progress("courses"),
     );
     const posted = await engine("/v1/sync/catalog", { sweep, term, sections, courses });
-    if (!posted.kept) filed.add(term);
+    if (posted.kept) return;
+    filed.add(term);
+    // ALL is every course on the books, not another term's worth.
+    if (!all) {
+      stats.sections += sections.length;
+      stats.courses += courses.length;
+      await report({ stats });
+    }
   };
 
   try {
@@ -238,7 +254,7 @@ export async function syncCatalog() {
 
   const failed = wanted.filter((term) => !filed.has(term));
   if (failed.length) throw new Error(`could not fetch ${failed.join(", ")}`);
-  return [...filed].join(", ");
+  return stats;
 }
 
 // ---- directory photos ----------------------------------------------------
@@ -268,36 +284,36 @@ async function fetchPhoto(url) {
   return { contentType, base64: btoa(binary) };
 }
 
-export async function syncPhotos() {
+export async function syncPhotos(report) {
   let plan = await engine("/v1/sync/start", { kind: "photos", limit: 500 });
-  const sweep = plan.sweep;
-  let stored = 0;
+  const { sweep } = plan;
+  const stats = { new: 0, unchanged: 0, "without one": 0 };
+  let done = 0;
 
   while (plan.ids?.length) {
-    const slice = plan.ids.slice(0, BATCH);
     const rows = [];
     const missed = [];
-    for (const { id, url } of slice) {
+    const { remaining } = plan;
+    await pool(plan.ids.slice(0, BATCH), async ({ id, url }) => {
       const photo = await fetchPhoto(url);
       if (photo === "miss") missed.push(String(id));
       else if (photo) rows.push({ id: String(id), ...photo });
-      await report({
-        done: stored + rows.length,
-        left: plan.remaining - rows.length - missed.length,
-      });
-      await sleep(DELAY_MS);
-    }
+      const got = rows.length + missed.length;
+      await report({ done: done + got, left: remaining - got });
+    });
 
     // Every id that resolved — a photo or a confirmed miss — is recorded, so
     // the next plan moves past it. Only an all-blip batch makes no progress.
     if (!rows.length && !missed.length) break;
-    const posted = await engine("/v1/sync/photos", { sweep, rows, missed });
-    stored += posted.stored;
-    plan = posted;
-    if (posted.done) break;
+    plan = await engine("/v1/sync/photos", { sweep, rows, missed });
+    done += rows.length + missed.length;
+    stats.new += plan.stored;
+    stats.unchanged += plan.unchanged;
+    stats["without one"] += missed.length;
+    await report({ stats });
+    if (plan.done) break;
   }
-
-  return `${stored} new`;
+  return stats;
 }
 
 // ---- directory details ---------------------------------------------------
@@ -330,10 +346,11 @@ async function fetchDetails(id) {
   return { reunionClass: person.reunionclass, poBox: person.box };
 }
 
-export async function syncDetails() {
+export async function syncDetails(report) {
   let plan = await engine("/v1/sync/start", { kind: "details", limit: 500 });
-  const sweep = plan.sweep;
-  let detailed = 0;
+  const { sweep } = plan;
+  const stats = { checked: 0, changed: 0 };
+  let done = 0;
   // Ids that failed this run. The plan keeps offering them first, since nothing
   // was recorded, so they are stepped over here rather than asked forty times.
   const failed = new Set();
@@ -343,17 +360,15 @@ export async function syncDetails() {
     if (!slice.length) break;
     const rows = [];
     const missed = [];
-    for (const id of slice) {
+    const { remaining } = plan;
+    await pool(slice, async (id) => {
       const details = await fetchDetails(id);
       if (details === "miss") missed.push(String(id));
       else if (details) rows.push({ id: String(id), ...details });
       else failed.add(String(id));
-      await report({
-        done: detailed + rows.length,
-        left: plan.remaining - rows.length - missed.length,
-      });
-      await sleep(DELAY_MS);
-    }
+      const got = rows.length + missed.length;
+      await report({ done: done + got, left: remaining - got });
+    });
 
     // Nobody in the batch answered at all: the network, not the people.
     if (!rows.length && !missed.length) break;
@@ -361,11 +376,12 @@ export async function syncDetails() {
     // than forty people without a page, and posting it would shelve all of
     // them until the staleness window came back around.
     if (!rows.length && !(await selfServiceReady())) throw new SignedOut();
-    const posted = await engine("/v1/sync/details", { sweep, rows, missed });
-    detailed += rows.length;
-    plan = posted;
-    if (posted.done) break;
+    plan = await engine("/v1/sync/details", { sweep, rows, missed });
+    done += rows.length + missed.length;
+    stats.checked = done;
+    stats.changed += plan.changed;
+    await report({ stats });
+    if (plan.done) break;
   }
-
-  return `${detailed} checked`;
+  return stats;
 }

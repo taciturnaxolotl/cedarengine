@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <title>cedarengine sync</title>
+    <link rel="icon" href="icons/32.png" />
     <style>
       :root {
         --ink: #ece7df;
@@ -15,10 +16,10 @@
       * { box-sizing: border-box; margin: 0; }
       html { background: var(--bg); }
       body {
-        max-width: 480px;
+        max-width: 640px;
         background: var(--bg);
         color: var(--ink);
-        font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+        font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
         margin: 0 auto;
         padding: 48px 14px;
       }
@@ -48,23 +49,27 @@
       }
       button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
       button:disabled { opacity: 0.45; cursor: default; }
+      #summary { margin: 20px 0; }
+      #summary strong { display: block; font-size: 26px; line-height: 1.25; font-weight: 700; }
+      #summary span { color: var(--dim); }
       .step {
         display: grid;
         grid-template-columns: auto 1fr auto;
-        gap: 0 8px;
+        gap: 0 10px;
         align-items: center;
         margin: 0;
-        padding: 5px 0;
+        padding: 9px 0;
         border-top: 1px solid var(--line);
         color: var(--ink);
         cursor: pointer;
       }
       .step input { width: auto; margin: 0; accent-color: var(--pink); }
-      .step time, .step small { color: var(--dim); font-size: 11px; }
-      .step small { grid-column: 2 / -1; }
+      .step time, .step small { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+      .step small, .step .bar { grid-column: 2 / -1; }
       .step small:empty { display: none; }
       .step.live span { color: var(--pink); }
-      .bar { height: 4px; background: var(--line); margin-top: 12px; overflow: hidden; }
+      .step.live time { color: var(--ink); }
+      .bar { height: 4px; background: var(--line); margin: 6px 0; overflow: hidden; }
       .bar > i { display: block; height: 100%; width: 0; background: var(--pink); transition: width 0.3s ease; }
       .err { color: var(--pink); margin-top: 10px; white-space: pre-wrap; }
       details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
@@ -76,8 +81,8 @@
     <h1>cedar<span>engine</span> sync</h1>
     <p class="sub">fetches what only your browser can reach</p>
 
+    <div id="summary" hidden><strong id="left"></strong><span id="elapsed"></span></div>
     <div id="steps"></div>
-    <div class="bar" id="bar" hidden><i></i></div>
     <div class="err" id="errors" hidden></div>
     <div class="row">
       <button id="update" type="button">Update</button>

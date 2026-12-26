@@ -5,6 +5,10 @@ import { call } from "./call";
 const TOKEN = process.env.BEARER_TOKEN!;
 // @ts-expect-error the extension is plain JavaScript
 const { chooseTerm, harvestInPage } = await import("../extension/store.js");
+// @ts-expect-error the extension is plain JavaScript
+const { runLeft, stepLeft } = await import("../extension/estimate.js");
+// @ts-expect-error the extension is plain JavaScript
+const { pool } = await import("../extension/engine.js");
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -48,6 +52,43 @@ describe("reading booklists in the store page", () => {
     expect(() => chooseTerm(["2026FA", "2027SP"], "")).toThrow("name one");
     expect(chooseTerm(["2026FA", "2027SP"], "2027SP")).toBe("2027SP");
   });
+});
+
+describe("how long is left", () => {
+  const now = 1_000_000;
+
+  test("goes by the step's own pace, not counting what an earlier run did", () => {
+    const live = { startedAt: now - 10_000, base: 500, done: 600, left: 200 };
+    expect(stepLeft(live, { ms: 1 }, now)).toBe(20_000);
+  });
+
+  test("falls back on last time, and admits when there was none", () => {
+    expect(stepLeft({ startedAt: now - 1000, done: 3, left: 90 }, { ms: 5000 }, now)).toBe(4000);
+    expect(stepLeft(undefined, undefined, now)).toBeNull();
+  });
+
+  test("counts only the longer of the two sides that run together", () => {
+    const results = { booklists: { ms: 9000 }, photos: { ms: 2000 }, details: { ms: 3000 } };
+    const steps = ["directory", "booklists", "photos", "details"];
+    const live = { directory: { startedAt: 0, ended: true } };
+    expect(runLeft({ steps, live }, results, now)).toEqual({ ms: 9000, unknown: [] });
+    expect(runLeft({ steps, live: {} }, results, now).unknown).toEqual(["directory"]);
+  });
+});
+
+test("a pool does everything, and starts nothing more after a throw", async () => {
+  const seen: number[] = [];
+  await pool([1, 2, 3, 4, 5, 6], async (n: number) => void seen.push(n));
+  expect(seen.sort()).toEqual([1, 2, 3, 4, 5, 6]);
+
+  let started = 0;
+  const failing = pool(Array.from({ length: 50 }), async () => {
+    started++;
+    await Promise.resolve();
+    throw new Error("signed out");
+  });
+  await expect(failing).rejects.toThrow("signed out");
+  expect(started).toBe(4);
 });
 
 describe("refreshing the directory", () => {

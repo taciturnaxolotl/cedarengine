@@ -6,8 +6,8 @@ export const DEFAULT_ENGINE = "https://cedarengine.dunkirk.sh";
 
 /** How many people or queries to fetch between posts. */
 export const BATCH = 40;
-/** Between requests to Self-Service: the registrar, not a load test. */
-export const DELAY_MS = 150;
+/** Requests in flight at once. Twice this gains Self-Service little and slows every answer. */
+const WORKERS = 4;
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -18,11 +18,30 @@ export const settings = async () => ({
   ...(await chrome.storage.local.get(["engine", "token", "term"])),
 });
 
-/** What the page draws. Merged, so a step only says what changed. */
-export async function report(patch) {
-  const { run } = await chrome.storage.local.get("run");
-  await chrome.storage.local.set({ run: { ...run, ...patch } });
+/** Do `work` for every item, a few at once. A throw stops the rest from starting. */
+export async function pool(items, work) {
+  const queue = [...items];
+  const worker = async () => {
+    while (queue.length) await work(queue.shift());
+  };
+  try {
+    await Promise.all(Array.from({ length: WORKERS }, worker));
+  } finally {
+    queue.length = 0;
+  }
 }
+
+/** The run the page draws: held here, since two steps report at once, and stored on each change. */
+let run = {};
+
+export function report(patch) {
+  run = { ...run, ...patch };
+  return chrome.storage.local.set({ run });
+}
+
+/** One step's own line: what it is on, `done` and `left`, and the `stats` it has gathered. */
+export const reporterFor = (step) => (patch) =>
+  report({ live: { ...run.live, [step]: { ...run.live[step], ...patch } } });
 
 /** Raised at the next post after Stop, once what was fetched has been filed. */
 export class Stopped extends Error {}

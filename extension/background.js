@@ -7,7 +7,7 @@
  * about what is missing or stale stays on the engine.
  */
 
-import { engine, report, Stopped, setStopping, settings } from "./engine.js";
+import { engine, report, reporterFor, Stopped, setStopping, settings } from "./engine.js";
 import { oauthState, signIn, signOut } from "./oauth.js";
 import {
   ensureSelfService,
@@ -19,7 +19,6 @@ import {
 } from "./self-service.js";
 import { syncBooklists } from "./store.js";
 
-/** In order: booklists are checked against the catalog, and the rest need the directory. */
 const STEPS = {
   directory: syncDirectory,
   catalog: syncCatalog,
@@ -30,12 +29,28 @@ const STEPS = {
 
 let running = false;
 
-async function update(wanted) {
-  const steps = Object.keys(STEPS).filter((step) => wanted.includes(step));
+async function update(steps) {
   const { results = {} } = await chrome.storage.local.get("results");
   const errors = [];
-  const quiet = { step: null, note: null, done: null, left: null };
-  await report({ ...quiet, running: true, errors });
+  await report({ running: true, startedAt: Date.now(), steps, live: {}, note: null, errors });
+
+  const lane = async (...names) => {
+    for (const step of names.filter((name) => steps.includes(name))) {
+      const startedAt = Date.now();
+      const tell = reporterFor(step);
+      await tell({ startedAt });
+      try {
+        const stats = await STEPS[step](tell);
+        results[step] = { at: Date.now(), ms: Date.now() - startedAt, stats };
+        await chrome.storage.local.set({ results });
+      } catch (error) {
+        if (error instanceof Stopped || error instanceof SignedOut) throw error;
+        errors.push(`${step}: ${error.message ?? error}`);
+      } finally {
+        await tell({ ended: true });
+      }
+    }
+  };
 
   try {
     // Cheap, and fails here rather than an hour in if the sign-in is no good.
@@ -43,23 +58,18 @@ async function update(wanted) {
     if (steps.some((step) => step !== "booklists") && !(await ensureSelfService())) {
       throw new SignedOut();
     }
-    for (const step of steps) {
-      await report({ ...quiet, step });
-      try {
-        results[step] = { at: Date.now(), text: await STEPS[step]() };
-        await chrome.storage.local.set({ results });
-      } catch (error) {
-        if (error instanceof Stopped || error instanceof SignedOut) throw error;
-        errors.push(`${step}: ${error.message ?? error}`);
-      }
-    }
+    // Booklists are checked against the catalog, and the rest need the directory.
+    await lane("directory", "catalog");
+    // The store is another site, so it need not wait. Both finish before either's failure counts.
+    const lanes = await Promise.allSettled([lane("booklists"), lane("photos", "details")]);
+    for (const { reason } of lanes) if (reason) throw reason;
   } catch (error) {
     if (error instanceof SignedOut) {
       await chrome.tabs.create({ url: error.page, active: true });
       errors.push("sign in to Self-Service, then update again");
     } else if (!(error instanceof Stopped)) errors.push(String(error.message ?? error));
   } finally {
-    await report({ ...quiet, running: false, errors });
+    await report({ running: false, note: null, errors });
   }
 }
 

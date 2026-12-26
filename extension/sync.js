@@ -1,6 +1,7 @@
 /** Pick what to update, press the button, watch it go. Closing this does not stop a run. */
 
 import { settings } from "./engine.js";
+import { duration, runLeft, stepLeft } from "./estimate.js";
 
 const STEPS = {
   directory: "Directory",
@@ -9,6 +10,7 @@ const STEPS = {
   photos: "Photos",
   details: "Mailboxes and classes",
 };
+const UNITS = { directory: "searches", booklists: "students", photos: "photos", details: "people" };
 const el = (id) => document.getElementById(id);
 
 const send = async (type, rest) => {
@@ -32,39 +34,82 @@ const rows = Object.fromEntries(
     const box = Object.assign(document.createElement("input"), { type: "checkbox" });
     const label = Object.assign(document.createElement("span"), { textContent: name });
     const when = document.createElement("time");
+    const bar = Object.assign(document.createElement("div"), { className: "bar", hidden: true });
+    bar.append(document.createElement("i"));
     const note = document.createElement("small");
-    row.append(box, label, when, note);
+    row.append(box, label, when, bar, note);
     el("steps").append(row);
-    return [step, { row, box, when, note }];
+    return [step, { row, box, when, bar, note }];
   }),
 );
 const chosen = () => Object.keys(rows).filter((step) => rows[step].box.checked);
+
+const count = (n) => n.toLocaleString();
+const listed = (parts) => parts.filter(Boolean).join(" · ");
+const tallied = (stats = {}) =>
+  listed(Object.entries(stats).map(([name, n]) => n > 0 && `${count(n)} ${name}`));
+
+function pace(live, now) {
+  const done = (live.done ?? 0) - (live.base ?? 0);
+  return done >= 40 && `${((1000 * done) / (now - live.startedAt)).toFixed(1)}/s`;
+}
+
+/** The right-hand side of a step, and the line under it. */
+function describe(step, run, last, now) {
+  const live = run?.live[step];
+  if (live && !live.ended) {
+    const left = stepLeft(live, last, now);
+    const progress =
+      live.done != null &&
+      `${count(live.done)} of ${step === "directory" ? "about " : ""}${count(live.done + live.left)} ${UNITS[step]}`;
+    return [
+      listed([pace(live, now), left == null ? "estimating" : `${duration(left)} left`]),
+      listed([live.note, progress, tallied(live.stats)]),
+    ];
+  }
+  if (run?.steps.includes(step) && !live) {
+    return ["waiting", last?.ms ? `took ${duration(last.ms)} last time` : ""];
+  }
+  if (!last) return ["never", ""];
+  return [listed([day(last.at), last.ms && `took ${duration(last.ms)}`]), tallied(last.stats)];
+}
+
+function summarize(run, results, now) {
+  const { ms, unknown } = runLeft(run, results, now);
+  const names = unknown.map((step) => STEPS[step].toLowerCase()).join(", ");
+  el("left").textContent = ms ? `about ${duration(ms)} left` : "working out how long";
+  const until = new Date(now + ms).toLocaleTimeString(undefined, { timeStyle: "short" });
+  el("elapsed").textContent = listed([
+    run.note,
+    `${duration(now - run.startedAt)} so far`,
+    ms && !unknown.length && `done around ${until}`,
+    names && `not counting ${names}, not timed yet`,
+  ]);
+}
 
 async function render() {
   const { run = {}, results = {} } = await chrome.storage.local.get(["run", "results"]);
   // Chrome can kill the worker mid-run, which leaves the record saying it is still going.
   const running = Boolean(run.running) && (await send("running"));
+  const now = Date.now();
 
-  for (const [step, { row, box, when, note }] of Object.entries(rows)) {
-    const live = running && run.step === step;
-    const count = run.done != null && `${run.done} done, ${run.left} left`;
-    row.classList.toggle("live", live);
+  for (const [step, { row, box, when, bar, note }] of Object.entries(rows)) {
+    const live = running && run.live[step];
+    const total = live ? (live.done ?? 0) + (live.left ?? 0) : 0;
+    row.classList.toggle("live", Boolean(live) && !live.ended);
     box.disabled = running;
-    when.textContent = results[step] ? day(results[step].at) : "never";
-    note.textContent = live
-      ? [run.note, count].filter(Boolean).join(" · ")
-      : (results[step]?.text ?? "");
+    [when.textContent, note.textContent] = describe(step, running ? run : null, results[step], now);
+    bar.hidden = !total || live.ended;
+    bar.firstElementChild.style.width = `${total ? (100 * live.done) / total : 0}%`;
   }
 
-  const total = (run.done ?? 0) + (run.left ?? 0);
-  el("bar").hidden = !running || !total;
-  el("bar").firstElementChild.style.width = `${total ? (100 * run.done) / total : 0}%`;
+  el("summary").hidden = !running;
+  if (running) summarize(run, results, now);
   el("update").hidden = running;
   el("update").disabled = !chosen().length;
   el("stop").hidden = !running;
-  if (running && !run.step) showErrors([run.note ?? "checking sign-ins"]);
-  else if (run.running && !running) showErrors(["the last run was cut short; update to carry on"]);
-  else showErrors(run.errors);
+  const cutShort = run.running && !running;
+  showErrors(cutShort ? ["the last run was cut short; update to carry on"] : run.errors);
 }
 
 async function showAccount() {
@@ -134,3 +179,5 @@ chrome.storage.onChanged.addListener((changes) => {
 });
 await render();
 await showAccount();
+// So the clock and the estimates move between reports.
+setInterval(render, 1000);
