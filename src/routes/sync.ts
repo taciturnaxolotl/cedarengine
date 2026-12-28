@@ -49,7 +49,7 @@ interface CatalogBody {
   term?: string;
   sections?: any[];
   courses?: any[];
-  /** The last post of a sweep, carrying the terms that could not be fetched. */
+  /** The last post of a sweep, carrying the terms that could not be fetched, and why. */
   done?: boolean;
   failed?: string[];
 }
@@ -121,6 +121,12 @@ const sweepStartedAt = (id: number): string | null =>
   db().query<{ started_at: string }, [number]>("SELECT started_at FROM sweeps WHERE id = ?").get(id)
     ?.started_at ?? null;
 
+/** A sweep with nothing to fetch gets no posts, so nothing later would close it. */
+function closeIfIdle<Plan extends { remaining: number }>(sweep: number, plan: Plan): Plan {
+  if (plan.remaining === 0) finishSweep(sweep, { complete: true });
+  return plan;
+}
+
 /** A directory refresh cut short in the last day, to carry on rather than start over. */
 const openRefresh = (): number | null =>
   db()
@@ -174,17 +180,18 @@ export const syncRoutes: RouteDef[] = [
         const term = options.term ?? currentTerm();
         const refresh = options.refresh === true;
         const sweep = startSweep("booklists", "extension", refresh ? `${term} refresh` : term);
-        return json({ sweep, kind, ...planBooklists(term, options.limit ?? 500, { refresh }) });
+        const plan = planBooklists(term, options.limit ?? 500, { refresh });
+        return json({ sweep, kind, ...closeIfIdle(sweep, plan) });
       }
 
       if (kind === "photos") {
         const sweep = startSweep("photos", "extension");
-        return json({ sweep, kind, ...planPhotos(options.limit ?? 200) });
+        return json({ sweep, kind, ...closeIfIdle(sweep, planPhotos(options.limit ?? 200)) });
       }
 
       if (kind === "details") {
         const sweep = startSweep("details", "extension");
-        return json({ sweep, kind, ...planDetails(options.limit ?? 200) });
+        return json({ sweep, kind, ...closeIfIdle(sweep, planDetails(options.limit ?? 200)) });
       }
 
       // A fresh generation is the only thing that can prove somebody left, so
@@ -306,7 +313,7 @@ export const syncRoutes: RouteDef[] = [
     path: "/v1/sync/catalog",
     tag: "sync",
     summary: "Post one term of the course search, or close the catalog sweep",
-    body: '{ "sweep": 14, "term": "2027SP", "sections": [...], "courses": [...] } | { "sweep": 14, "done": true, "failed": [] }',
+    body: '{ "sweep": 14, "term": "2027SP", "sections": [...], "courses": [...] } | { "sweep": 14, "done": true, "failed": ["2027SP (why)"] }',
     handler: async (request) => {
       const payload = await body<CatalogBody>(request);
 
@@ -315,7 +322,7 @@ export const syncRoutes: RouteDef[] = [
         if (payload.sweep) {
           finishSweep(payload.sweep, {
             complete: failed.length === 0,
-            note: failed.length ? `failed: ${failed.join(" ")}` : undefined,
+            note: failed.length ? `failed: ${failed.join("; ")}` : undefined,
           });
         }
         return json({ done: true, failed });

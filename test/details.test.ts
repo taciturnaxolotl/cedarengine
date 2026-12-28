@@ -168,6 +168,17 @@ describe("the details sweep over HTTP", () => {
     expect(sweep).toMatchObject({ kind: "details", complete: 1, seen: 2, added: 1 });
   });
 
+  test.each(["details", "photos", "booklists"])(
+    "a %s sweep with nobody to ask closes at once",
+    async (kind) => {
+      const start = await call("/v1/sync/start", { kind });
+      expect(start.body).toMatchObject({ remaining: 0, ids: [] });
+      const sweep = recentSweeps().find((s) => s.id === start.body.sweep);
+      expect(sweep).toMatchObject({ kind, complete: 1, seen: 0 });
+      expect(sweep?.finishedAt).not.toBeNull();
+    },
+  );
+
   test("a body that is not a batch is turned away", async () => {
     const posted = await call("/v1/sync/details", { rows: {}, missed: [] });
     expect(posted.status).toBe(400);
