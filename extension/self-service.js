@@ -178,7 +178,7 @@ async function courseJson(token, path, body) {
   });
   if (bounced(response)) throw new SignedOut(STUDENT_PAGE);
   const data = await response.json().catch(() => null);
-  if (!data) throw new Error(`${path} returned something other than JSON`);
+  if (!data) throw new Error(`${path} answered ${response.status}, not JSON`);
   return data;
 }
 
@@ -210,7 +210,9 @@ export async function syncCatalog(report) {
   const plan = await engine("/v1/sync/start", { kind: "catalog", listed });
   const { sweep } = plan;
   const wanted = [...(plan.terms ?? []), ...(plan.allCourses ? ["ALL"] : [])];
-  const filed = new Set();
+  // Every term is a failure until it is filed.
+  const failures = new Map(wanted.map((term) => [term, "not reached"]));
+  const failed = () => [...failures].map(([term, why]) => `${term} (${why})`);
 
   const fetchOne = async (term) => {
     const progress = (phase) => (page, pages) =>
@@ -226,8 +228,8 @@ export async function syncCatalog(report) {
       progress("courses"),
     );
     const posted = await engine("/v1/sync/catalog", { sweep, term, sections, courses });
-    if (posted.kept) return;
-    filed.add(term);
+    if (posted.kept) throw new Error("came back empty, kept the old copy");
+    failures.delete(term);
     // ALL is every course on the books, not another term's worth.
     if (!all) {
       stats.sections += sections.length;
@@ -243,17 +245,16 @@ export async function syncCatalog(report) {
       } catch (error) {
         // A signed-out session sinks everything; one bad term sinks only itself.
         if (error instanceof SignedOut || error instanceof Stopped) throw error;
+        failures.set(term, error.message ?? String(error));
       }
     }
   } finally {
     // Close the sweep even when signed out partway, so it is not left dangling
     // and claims nothing it did not fetch.
-    const failed = wanted.filter((term) => !filed.has(term));
-    await engine("/v1/sync/catalog", { sweep, done: true, failed });
+    await engine("/v1/sync/catalog", { sweep, done: true, failed: failed() });
   }
 
-  const failed = wanted.filter((term) => !filed.has(term));
-  if (failed.length) throw new Error(`could not fetch ${failed.join(", ")}`);
+  if (failures.size) throw new Error(`could not fetch ${failed().join("; ")}`);
   return stats;
 }
 

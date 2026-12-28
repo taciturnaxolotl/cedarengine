@@ -9,6 +9,8 @@ const { chooseTerm, harvestInPage } = await import("../extension/store.js");
 const { runLeft, stepLeft } = await import("../extension/estimate.js");
 // @ts-expect-error the extension is plain JavaScript
 const { pool } = await import("../extension/engine.js");
+// @ts-expect-error the extension is plain JavaScript
+const { syncCatalog } = await import("../extension/self-service.js");
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -89,6 +91,39 @@ test("a pool does everything, and starts nothing more after a throw", async () =
   });
   await expect(failing).rejects.toThrow("signed out");
   expect(started).toBe(4);
+});
+
+test("a catalog term that fails says why, on the page and in the sweep log", async () => {
+  const posts: any[] = [];
+  (globalThis as any).chrome = {
+    storage: { local: { get: async () => ({ engine: "https://engine.test", token: "t" }) } },
+  };
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    const url = String(input);
+    const reply = (body: string, status = 200) =>
+      Object.defineProperty(new Response(body, { status }), "url", { value: url });
+    if (url.endsWith("/Courses/Search"))
+      return reply('<input name="__RequestVerificationToken" value="x">');
+    if (url.endsWith("GetCatalogAdvancedSearch"))
+      return reply(JSON.stringify({ Terms: [{ Item1: "2027SP" }] }));
+    if (url.endsWith("/v1/sync/start"))
+      return reply(JSON.stringify({ sweep: 1, terms: ["2027SP"], allCourses: false }));
+    if (url.endsWith("/v1/sync/catalog")) {
+      posts.push(JSON.parse(String(init?.body)));
+      return reply("{}");
+    }
+    return reply("<h1>Server Error</h1>", 500);
+  }) as unknown as typeof fetch;
+
+  try {
+    await expect(syncCatalog(async () => {})).rejects.toThrow(
+      /2027SP \(.*answered 500, not JSON\)/,
+    );
+  } finally {
+    delete (globalThis as any).chrome;
+  }
+  expect(posts).toHaveLength(1);
+  expect(posts[0].failed[0]).toContain("answered 500");
 });
 
 describe("refreshing the directory", () => {
